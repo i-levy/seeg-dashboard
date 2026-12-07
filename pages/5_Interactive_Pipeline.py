@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # The pre-trained model that "fine-tune" starts from. Its folder's results.json also supplies the
 # sampling rate, window length and normalization used for every model on this page.
-PRETRAINED_PATH = ROOT / 'results_hw4' / 'sub-HUP060' / 'models' / 'Net1D.pt'
+PRETRAINED_PATH = ROOT / 'results_hw4' / '5_sec_results' / 'sub-HUP060' / 'models' / 'Net1D.pt'
 
 PARADIGM_ORDER = ['scratch', 'ft_head', 'ft_full']
 DEFAULT_LR = {'scratch': 1e-3, 'ft_head': 1e-3, 'ft_full': 1e-4}
