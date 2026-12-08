@@ -70,8 +70,7 @@ with st.sidebar:
 st.header('1. Upload your recordings')
 st.caption('Run 1 is split into training, validation and test blocks. An optional run 2 is used only for '
            'testing. The channel table must be tab-separated with the columns `name` and `status` '
-           '(contacts marked `good` are used). Files over 200 MB need `maxUploadSize` raised in '
-           '`.streamlit/config.toml`.')
+           '(contacts marked `good` are used).')
 col1, col2, col3 = st.columns(3)
 up1 = col1.file_uploader('Run 1 (.edf), required', type=['edf'], key='up_run1')
 up2 = col2.file_uploader('Run 2 (.edf), optional', type=['edf'], key='up_run2')
@@ -216,7 +215,7 @@ if bkey not in bench:
         bench[bkey] = ip.benchmark_step_seconds(device, prep['win'], batch_size)
 epoch_s = ceil(n_train / batch_size) * bench[bkey] * 1.15
 mem_mb = n_train * prep['win'] * 4 / 1e6
-st.caption(f'{n_train:,} training windows (about {mem_mb:,.0f} MB). Estimated time: about {fmt_time(epoch_s)} per '
+st.caption(f'{n_train:,} training windows (about {mem_mb:,.0f} MB). Estimated time: about {fmt_time(epoch_s)} '
            f'epoch, up to about {fmt_time(epoch_s * epochs)} for {epochs} epochs (early stopping may end it sooner).')
 if device == 'cpu' and epoch_s > 120:
     st.warning('Each epoch is estimated at over two minutes on a CPU. Consider a larger window stride or fewer '
@@ -278,15 +277,17 @@ st.subheader('Accuracy')
 acc_rows = []
 for key in order:
     r, m = models[key], models[key]['metrics']
-    row = {'Model': r['label'], 'Train': m['train_acc'], 'Validation': m['val_acc'], 'Test': m['test_acc']}
+    row = {'Model': r['label'], 'Train': m['train_acc'], 'Validation': m['val_acc'],
+           'Test': m['test_acc'], 'Test top-5': m['test_top5']}
     if prep['has_run2']:
         row['Run 2'] = m['run2_acc']
+        row['Run 2 top-5'] = m['run2_top5']
     row.update({'Trainable parameters': r['trainable'], 'Parameters': r['n_params']})
     acc_rows.append(row)
-fmt = {c: '{:.1%}' for c in ('Train', 'Validation', 'Test', 'Run 2')}
+fmt = {c: '{:.1%}' for c in ('Train', 'Validation', 'Test', 'Test top-5', 'Run 2', 'Run 2 top-5')}
 fmt.update({'Trainable parameters': '{:,}', 'Parameters': '{:,}'})
 st.dataframe(pd.DataFrame(acc_rows).set_index('Model').style.format(fmt, na_rep=''), width='stretch')
-st.caption(f'Chance level: {1 / n_ch:.1%} ({n_ch} contacts). Test = held-out time block of run 1'
+st.caption(f'Chance level: {1 / n_ch:.1%} ({n_ch} contacts). Top-5 chance level: {min(5, n_ch) / n_ch:.1%}. Test = held-out time block of run 1'
            + ('; Run 2 = a separate recording.' if prep['has_run2'] else '.'))
 with st.expander('Settings used'):
     st.json({models[k]['label']: {**models[k]['settings'], 'device': models[k]['device'],

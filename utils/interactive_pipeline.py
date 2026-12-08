@@ -18,7 +18,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import DataLoader, TensorDataset
 
-from utils.seeg_fingerprint import (build_net1d, evaluate, good_channels, load_model,  # noqa: F401
+from utils.seeg_fingerprint_hw4 import (build_net1d, evaluate, good_channels, load_model,  # noqa: F401
                                     load_run, make_windows, set_seed)
 
 # Time blocks (s) of run 1 in the original experiments: separated by 5 s gaps.
@@ -237,7 +237,16 @@ def backbone_unchanged(model, snapshot):
     now = model.state_dict()
     return all(torch.equal(now[k].cpu(), v.cpu()) for k, v in snapshot.items())
 
-
+@torch.no_grad()
+def topk_accuracy(model, loader, k=5):
+    device = next(model.parameters()).device
+    hit = n = 0
+    for x, y in loader:
+        x, y = x.to(device), y.to(device)
+        top = model(x).topk(min(k, model(x).shape[1]), dim=1).indices
+        hit += (top == y[:, None]).any(1).sum().item()
+        n += len(y)
+    return hit / n
 # ----------------------------------------------------------------------------- training
 def benchmark_step_seconds(device, win, batch_size, n_classes=10, n_steps=3):
     """Seconds per training step for Net1D on this machine (fresh model, random data)."""
@@ -328,9 +337,11 @@ def run_training(prep, paradigm, settings, pretrained_path, device, on_epoch=Non
 
     metrics = {'train_acc': evaluate(model, loaders['train'])[0],
                'val_acc': evaluate(model, loaders['val'])[0],
-               'test_acc': evaluate(model, loaders['test'])[0]}
+               'test_acc': evaluate(model, loaders['test'])[0],
+               'test_top5': topk_accuracy(model, loaders['test'])}
     if 'run2' in loaders:
         metrics['run2_acc'] = evaluate(model, loaders['run2'])[0]
+        metrics['run2_top5'] = topk_accuracy(model, loaders['run2'])
     model.cpu()
     if device == 'cuda':
         torch.cuda.empty_cache()
