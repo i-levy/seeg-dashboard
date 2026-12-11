@@ -1,0 +1,204 @@
+\documentclass{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{makecell}
+\usepackage{multirow}
+\usepackage{amsmath,amssymb}
+\usepackage{hyperref}
+\usepackage[backend=biber, style=apa]{biblatex}
+\usepackage{csquotes}
+\addbibresource{references.bib}
+\usepackage{listings}
+\usepackage{float}
+\usepackage{caption}
+\usepackage[section]{placeins}
+
+\title{Designing an Interactive Application for Fingerprinting Depth Electrode Contacts in Patients with Drug-Resistant Epilepsy}
+\author{
+Isaac Levy \\
+gbz6qn@virginia.edu}
+\date{DS7400 - Deep Learning, Fall 2026}
+
+\begin{document}
+
+\maketitle
+
+\section{Introduction}
+
+Identifying, or fingerprinting, individual contacts on stereoencephalography (SEEG) electrodes that have been implanted into patients with drug-resistant epilepsy is a task that has not previously been deeply explored. While electrode contact identification is not a clinical task, successful classification would have implications for other downstream tasks, such as identifying the seizure onset zone (SOZ), constructing and evaluating epileptogenic networks, and exploring the complex dynamics of epilepsy and neural activity. The present study was inspired by \textcite{koffman_fingerprinting_2023}, who developed a method for fingerprinting individuals using only wrist-worn accelerometers, without location, time, or any other variables. We endeavor to perform a similar task applied to SEEG electrodes: classify which electrode contact produced a given a recording of interictal activity using a window of only 1 or 5 seconds.
+
+The brain is a complex network, with individual neurons, groups of neurons, and brain regions interacting together. Epilepsy is highly heterogeneous, but in general it is considered to be a result of the disruption of the typical patterns of excitation and inhibition, whether that is due to malformations of neuroanatomical structures, lesions, or other causes. Electrophysiology, e.g., SEEG, provides high-resolution information about neural activity and epileptogenic networks \cite{bartolomei_defining_2017}. Modeling and representing the individual SEEG electrode contacts has the potential to provide meaningful insights into these networks and epileptic activity.
+
+The goal of the interactive application is to allow a user to either train a deep learning model from scratch using their own data or to fine-tune a pre-trained model.
+
+
+\section{Methods}
+\subsection{Data and preprocessing}
+All data were sourced from the HUP iEEG Epilepsy Dataset \textcite{john_m_bernabei_hup_2023}. The patients in this dataset all have drug-resistant epilepsy and underwent clinical monitoring using either implanted depth electrodes (SEEG) or electrode grids placed on the surface of the brain (ECoG). For the purposes of this study, only patients who underwent SEEG monitoring were considered, since the signals recorded by the different modalities are not necessarily comparable. Each included patient (\texttt{sub-HUP060}, \texttt{sub-HUP117}, and \texttt{sub-HUP133}) had two ~5-minute interictal recordings, i.e., recordings of resting-state activity between seizures. These patients had between 36 and 77 electrode contacts. In addition to a variable number of contacts, each patient had varying electrode placement locations and labels. Electrode contacts were named based on the electrode's location (e.g., LH for \textbf{L}eft \textbf{H}ippocampus or RA for \textbf{R}ight \textbf{A}mygdala) and the contact's position on the shaft (e.g., LH1 is the deepest contact on the LH shaft, while LH8 is higher up). 
+
+Preprocessing included various filtering and resampling steps. First, a 1 Hz high-pass filter was applied to remove slow drift and the intrinsic DC offset of each electrode. Next, a notch filter was applied at 60 Hz (and harmonic frequencies up to the Nyquist frequency) to remove power line noise. Then, recordings were downsampled to 256 Hz from an original 500 Hz, 512 Hz, or 1024 Hz, to reduce computational overhead and keep the sampling frequency consistent across all patients. Finally, common average referencing was applied at the subject level to remove artifacts.
+
+Since each subject had two recordings of ~5 minutes, the first recording was sequentially split into training (180 seconds, i.e., 60\%), validation (55 seconds, i.e., $\sim$18\%), and testing (55 seconds), with 5-second gaps between each block. The second recording was used exclusively for testing to evaluate the performance of the models on entirely unseen recordings. To create more training samples, the training windows were overlapped by striding the windows 0.1 seconds forward (26 data points at 1 Hz). This increased the training size from 180 to over 1,700 samples. Consecutive samples are highly correlated, but they provide substantially more training samples and each batch selected random windows. Additionally, normalization was applied to each channel: the mean and standard deviation was computed over every contact in the training set, then the training, validation, run 1 test, and run 2 data were z-scored using these values. This rescales every window while preserving amplitude differences between contacts and importantly, only uses information computed from the training set.   
+
+\subsection{Modeling}
+As described above, the modeling paradigm was based on work from \textcite{koffman_fingerprinting_2023}, which used accelerometry data from wrist-worn sensors worn during walking to fingerprint individuals. The time series were split into 1-second windows, each window was transformed into a 3D image, and predictors were derived from these images to classify individuals based solely on their walking signature. In a study of 32 individuals, their classifier had 100\% accuracy. There are obvious differences between a wrist-worn accelerometer and depth electrodes implanted into a human's brain, but despite these differences, the framework developed by \textcite{koffman_fingerprinting_2023} presents an opportunity for exploring the dynamics of SEEG electrodes.
+
+\subsection{Model architectures}
+Two model types were explored in this study: (1) feeding the raw time series directly into a 1D-CNN; (2) converting the time series into images and feeding the images into a multi-channel CNN. 
+
+\paragraph{1D-CNNs} Two different 1D-CNNs were used, one for 1-second windows and another for further experiments with 5-second windows. See Appendix Figures \ref{fig:1sec_1d_cnn} and \ref{fig:5sec_net_1d}, respectively, for detailed diagrams. The 1-second 1D-CNN used series of convolutions followed by a multi-head attention layer and a series of linear layers. The 5-second CNN was a modularized 1D-CNN, called \texttt{Net1D}, with successive blocks of convolutions, squeeze and excitation operations, and skip connections, ending with a linear output layer. The activation function used throughout most of the model was \texttt{Swish} ($f(z) = z \cdot \frac{1}{1+e^{-z}}$). The one-second windows were extended to five seconds after initial testing with the goal of leveraging longer temporal patterns. Both 1D-CNN models were sourced from \textcite{hong_holmes_2020}, with some modifications.
+
+\paragraph{Multi-channel CNNs} The time series to images model created two distinct images: (1) a two-channel time $\times$ time image where the first channel was the Gramian Angular Summation Field (GASF) of the window (rescaled to [-1, 1]), and the second channel was the Markov Transition Field (MTF) computed with 8 quantile bins. Both were reduced to $64\times 64$, where pixel (i, j) relates time steps i and j; (2) a three-channel amplitude $\times$ amplitude image with one channel per lag (2, 8, and 32 samples, about 8, 31, and 125 ms). Each $16 \times 16$ channel was a histogram of (x(t - lag), x(t)) pairs within the one-second window, using 16 equal-width amplitude bins spanning $\pm 4$ standard deviations. See \textcite{wang_encoding_2015} for a detailed description of the GASF and MTF (images were computed using \texttt{pyts} \parencite{faouzi_pyts_2020}); see \textcite{koffman_fingerprinting_2023} for more detail on the lag grids. The model, called \texttt{TwoBranch}, used two parallel CNNs, one branch for the two-channel $64 \times 64$ image, and one branch for the three-channel $16 \times 16$ lag-grid image. After a convolution and average pooling, the resulting activation maps were flattened and then passed to a MLP head for making the final prediction. See Appendix Figure \ref{fig:twobranch} for an architecture diagram.
+
+\subsection{Application design}
+The interactive application was created using \texttt{streamlit} and can be run and hosted locally by cloning the associated GitHub repository. The three subjects whose results are shown below are included, as well as three additional subjects that can be used for transfer learning. Users can view the same tables that are reproduced below in the Results section and upload their own data. After uploading, the data is checked for compatibility and is preprocessed using the same pipeline as described above. The user can then decided to train a \texttt{Net1D} model from scratch or fine-tune a model that was trained on \texttt{sub-HUP060}. If the user opts to fine-tune, they can choose between fine-tuning the entire model or freezing the CNN layers and only training the linear output layer. The user can then adjust training parameters, such as the number of epochs, the patience for early stopping, batch size, the degree of up-sampling of the training data, and the learning rate. The application will detect whether a GPU is present, and if not, it will suggest different training parameters that will make training faster, albeit likely worse. Next, the model is trained and the training and validation loss curves are shown and updated in real time. Once the model finishes training, the final loss curve plot is rendered and an accuracy table is displayed. Finally, the user can then test predictions for every electrode contact using randomly selected time windows; the application will ingest the selected window and show the time series, the top five predicted labels with their associated probabilities, and will inform the user whether the prediction was correct or incorrect. 
+
+\section{Results}
+\subsection{1-second windows}
+\begin{center}
+\captionof{table}{Accuracy for each subject, model, and test set (Run 1 test, Run 2). Values in bold indicate the best performance for each subject and test set. Chance accuracy for each subject is between 1/77 to 1/36, e.g., 1.3-2.8\%. The mean rows are unweighted means over subjects.}
+\label{tab:1sec_results}
+\begin{tabular}{llrrrrr}
+\toprule
+ &  & MLP & 1D-CNN & \texttt{TSOnly} & \texttt{GridOnly} & \texttt{TwoBranch} \\
+\midrule
+\multirow[c]{2}{*}{HUP060} & Test & 32.9 & \bfseries 45.2 & 18.3 & 33.3 & 39.7 \\
+ & Run 2 & 30.7 & \bfseries 48.4 & 18.5 & 34.1 & 39.8 \\
+\cline{1-7}
+\multirow[c]{2}{*}{HUP117} & Test & 21.3 & \bfseries 46.1 & 12.2 & 25.2 & 25.5 \\
+ & Run 2 & 21.6 & \bfseries 48.3 & 11.3 & 25.0 & 24.9 \\
+\cline{1-7}
+\multirow[c]{2}{*}{HUP133} & Test & 17.6 & \bfseries 34.6 & 11.8 & 18.7 & 24.6 \\
+ & Run 2 & 16.4 & \bfseries 31.8 & 9.5 & 16.9 & 22.8 \\
+\cline{1-7}
+\multirow[c]{2}{*}{Mean} & Test & 24.0 & \bfseries 41.9 & 14.1 & 25.7 & 29.9 \\
+ & Run 2 & 22.9 & \bfseries 42.8 & 13.1 & 25.3 & 29.1 \\
+\cline{1-7}
+\bottomrule
+\end{tabular}
+\end{center}
+
+Classification results are shown in Table \ref{tab:1sec_results} for a baseline fully connected MLP, the 1D-CNN with self-attention, the \texttt{TwoBranch} CNN that used two parallel CNNs and two different images, as well as an ablation study with CNNs that used only the two-channel GASF/MTF image (\texttt{TSOnly}) and only the three-channel lag grid image (\texttt{GridOnly}). All models performed much better than chance (which was between 1.3-2.8\%), and the 1D-CNN outperformed all the other models. Out of the image models, the \texttt{TwoBranch} model performed the best. Based on the ablation study, much of the success of the \texttt{TwoBranch} model seems to have been driven by the lag-based images, indicating that amplitude information, which only the lag grids directly observe and use, is perhaps the most important factor for classifying each electrode contact.
+
+\subsection{5-second windows using a 1D-CNN}
+\begin{center}
+\captionof{table}{Accuracy for each subject, model, and test set (Run 1 test, Run 2). Bolded values indicate the best performance for each subject and test set. Chance accuracy for each subject is between 1.3-2.8\%. The mean rows are unweighted means over subjects.}
+\label{tab:5sec_results}
+\begin{tabular}{llrrr}
+\toprule
+ &  & MLP & CNN & Net1D \\
+\midrule
+\multirow[c]{2}{*}{HUP060} & Test & 36.9 & 68.7 & \bfseries 70.2 \\
+ & Run 2 & 29.4 & \bfseries 70.7 & 69.2 \\
+\cline{1-5}
+\multirow[c]{2}{*}{HUP117} & Test & 21.2 & 55.7 & \bfseries 65.5 \\
+ & Run 2 & 17.2 & 58.3 & \bfseries 65.4 \\
+\cline{1-5}
+\multirow[c]{2}{*}{HUP133} & Test & 13.7 & \bfseries 58.1 & 52.8 \\
+ & Run 2 & 12.7 & \bfseries 50.4 & 49.2 \\
+\cline{1-5}
+\multirow[c]{2}{*}{Mean} & Test & 23.9 & 60.8 & \bfseries 62.8 \\
+ & Run 2 & 19.8 & 59.8 & \bfseries 61.3 \\
+\cline{1-5}
+\bottomrule
+\end{tabular}
+\end{center}
+
+Given the promising results of using the 1D-CNN on one-second windows, we next experimented by extending the windows to five seconds. While one second may have been sufficient for the original walking fingerprinting task, our hypothesis was that fingerprinting neural activity may require longer time windows, as the activity occurring at many different frequencies may not be fully decomposable from only one second of activity. Additionally, while using the lag-based images was somewhat successful, encoding time series longer than one second as images would be unlikely to provide meaningful information, since the signals were all high-passed at 1 Hz, meaning that any oscillations occurring at a frequency or 1 Hz or slower would be removed, and long-term lag-based dependencies would likely be removed. This was also supported by examining lags approaching one second and observing that their corresponding images were not meaningfully different.
+
+Table \ref{tab:5sec_results} shows the classification accuracy for each subject using three different models: (1) a baseline fully-connected MLP; (2) the same 1D-CNN with self-attention as before; (3) \texttt{Net1D}. The performance of the two CNNs was much higher than the baseline MLP, and much higher than the results using one-second windows. The two CNNs performed similarly, and each has a similar number of learnable parameters ($\sim$103,000 for the self-attention CNN and $\sim$180,000 for \texttt{Net1D}). The average performance across subjects of \texttt{Net1D} was marginally higher than for the self-attention CNN.
+
+
+\subsection{Transfer learning}
+
+\begin{center}
+\captionof{table}{Transfer learning results using the \texttt{sub-HUP060} model on \texttt{sub-HUP117}, 36 to 49 classes.}
+\label{tab:transfer_results}
+\begin{tabular}{lcccc}
+\toprule
+ & full   & head  & \multicolumn{2}{c}{scratch} \\
+\cmidrule(lr){4-5}
+fraction  & fine-tune  & only   &  (lr=1e-3)      & (lr=1e-4)                  \\
+\midrule
+0.10      & \textbf{37.5}  & 22.3      & 31.0              & 33.6              \\
+0.25      & \textbf{42.7}  & 23.2      & 36.0              & 37.8              \\
+0.50      & \textbf{46.4}  & 30.4      & 44.2              & 41.0              \\
+1.00      & \textbf{69.2}  & 46.4      & 65.7              & 67.9              \\ \hline
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{center}
+\captionof{table}{Transfer learning results using the \texttt{sub-HUP060} model on \texttt{sub-HUP133}, 36 to 77 classes.}
+\label{tab:transfer_results2}
+\begin{tabular}{lcccc}
+\toprule
+ & full   & head  & \multicolumn{2}{c}{scratch} \\
+\cmidrule(lr){4-5}
+fraction  & fine-tune      & only     &  (lr=1e-3)     & (lr=1e-4)         \\
+\midrule
+0.10      & 30.9        & 27.5       & \textbf{32.3}   & 30.3              \\
+0.25      & 37.4        & 37.4       & \textbf{39.8}   & 39.1              \\
+0.50      & 47.7        & 41.8       & 45.6            & \textbf{48.3}     \\
+1.00      & 56.6        & 46.2       & 53.8            & \textbf{60.6}     \\ \hline
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{center}
+\captionof{table}{Transfer learning results using the \texttt{sub-HUP133} model on \texttt{sub-HUP060}, 77 to 36 classes.}
+\label{tab:transfer_results3}
+\begin{tabular}{lcccc}
+\toprule
+ & full   & head  & \multicolumn{2}{c}{scratch} \\
+\cmidrule(lr){4-5}
+fraction  & fine-tune        & only      &  (lr=1e-3)      & (lr=1e-4)       \\
+\midrule
+0.10      & 58.3             & 58.8      & 51.5            & \textbf{52.8}  \\
+0.25      & \textbf{64.6}    & 60.6      & 61.4            & 57.1           \\
+0.50      & \textbf{69.7}    & 67.4      & 62.9            & 63.6           \\
+1.00      & \textbf{72.2}    & 71.0      & 69.2            & 65.9           \\ \hline
+\bottomrule
+\end{tabular}
+\end{center}
+
+One major challenge of applying fingerprinting to electrode contacts is that each patient has a different number of electrodes placed in different locations in their brain, meaning that labels are not consistent between patients. This means that training a model that works for any patient with an arbitrary number of contacts and labels is challenging. In the previous sections, a separate model was trained for each subject. This allowed us to compare models across subjects, but it doesn't necessarily allow us to learn features that apply more generally. To solve this second problem, we implemented transfer learning, where we use a model trained on one patient, freeze the CNN layers, and re-train the output layer to match the number of classes for a new patient. We also experimented with fine-tuning the entire model, and training a new model from scratch. For each paradigm, we tested results across four different conditions: using 10\%, 25\%, 50\%, and 100\% of the training data. Results using the \texttt{Net1D} model that was pre-trained on \texttt{sub-HUP060} and re-trained for \texttt{sub-HUP117} and \texttt{sub-HUP133} are shown in Tables \ref{tab:transfer_results} and \ref{tab:transfer_results2}, respectively, and results using the \texttt{Net1D} model that was pre-trained on \texttt{sub-HUP133} and re-trained for \texttt{sub-HUP060} are shown in Table \ref{tab:transfer_results3}. When using the pre-trained \texttt{sub-HUP060} model on \texttt{sub-HUP117}, fully fine-tuning the entire model, including the CNN layers, outperformed training the MLP head only and training a new model from scratch across all data fractions. Similarly when using the \texttt{sub-HUP133} model on \texttt{sub-HUP060}, fully fine-tuning the model is the best approach when using more than 10\% of the data. Notably, training a model from scratch using a smaller learning rate, $1e-4$ vs $1e-3$ (the previous default), on \texttt{sub-HUP133} outperformed any transfer learning methods. Fine-tuning worked best when the original patient either had more classes than the new target patient or had only slightly fewer classes; however, when going from the patient with the fewest classes (36) to the most classes (77), training a new model from scratch worked the best. This indicates that performance is largely dependent on the complexity of the task and the similarity between patients.
+
+
+\section{Discussion}
+This study explored fingerprinting SEEG contacts using two different deep learning approaches: (1) learning directly from the time series with a 1D-CNN; (2) representing the time series as multi-channel images and learning the image representations with a multi-channel CNN. Both approaches performed much higher than chance on a multi-class classification problem, with test set accuracy ranging from 52.8\% to 70.2\%, and an unweighted mean over subjects of 62.8\%, where chance accuracy was between 1.3-2.8\% across subjects. This methodology opens the door to further experimentation with representing electrode contact time series as images, as well moving towards a better understanding of the unique profiles and properties of electrode contacts and neural activity in patients with drug-resistant epilepsy.
+
+Limitations include the effects of normalization and referencing that was performed on the SEEG data. Global normalization, i.e., using statistics calculated from every good electrode in the training set and applying those to all the data, may not be the best for this task. Other options include channel normalization, where every electrode contact is normalized based on only its own mean and standard deviation. Additionally, common average referencing was applied, where the mean across all time points and all electrode contacts was substracted from the signal; this helps remove artifacts, but it also may remove signal of interest. Other possible choices could be a bipolar reference or a Laplacian reference. Each of these choices have significant downstream effects \parencite{parish_how_2023} and future work could explore different re-referencing methods. Additionally, since recordings for different patients have different sampling frequencies, all signals were downsampled to 256 Hz so that results were more comparable. This may not have been optimal and could also have downstream consequences. Finally, only a limited number of neural network architectures were tested, which could have been a limiting factor on success. Future work could consider a wider range of architectures, for example, using RNNs or LSTMs to better model the time-dependent nature of the data or using more powerful and flexible pre-trained vision transformers on the image representations. 
+
+
+
+\clearpage
+\printbibliography
+
+\setcounter{figure}{0}
+\renewcommand{\thefigure}{S\arabic{figure}}
+\setcounter{table}{0}
+\renewcommand{\thetable}{S\arabic{table}}
+\section{Appendix}
+\begin{center}
+    \includegraphics[height=0.9\textheight, width=\linewidth, keepaspectratio]{figures/1sec_CNN.png}
+    \captionof{figure}{Model architecture of the 1-second 1D-CNN}
+    \label{fig:1sec_1d_cnn}
+\end{center}
+\clearpage
+
+\begin{figure}
+    \centering
+    \includegraphics[height=0.95\textheight, width=\linewidth, keepaspectratio]{figures/TwoBranch.png}
+    \caption{Model architecture of the TwoBranch model.}
+    \label{fig:twobranch}
+\end{figure}
+
+\begin{figure}
+    \centering
+    \includegraphics[height=0.99\textheight, width=\linewidth, keepaspectratio]{figures/5sec_Net1D.png}
+    \caption{Model architecture of the 5-second window Net1D model.}
+    \label{fig:5sec_net_1d}
+\end{figure}
+\end{document}
