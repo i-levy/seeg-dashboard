@@ -22,6 +22,42 @@ LR_OPTIONS = [1e-5, 3e-5, 1e-4, 3e-4, 1e-3, 3e-3]
 #st.set_page_config(page_title='SEEG fingerprinting', layout='wide')
 st.title('Interactive Pipeline: Train or Fine-tune on Your Own Recordings')
 
+# ----------------------------------------------------------------------------- reference tables
+def reference_table(columns, rows, caption):
+    """rows: {subject: (test values, run 2 values)}. The best value in each row is shown in bold."""
+    index = pd.MultiIndex.from_tuples([(subj, part) for subj in rows for part in ('Test', 'Run 2')],
+                                      names=['Subject', 'Set'])
+    data = [vals for pair in rows.values() for vals in pair]
+    df = pd.DataFrame(data, index=index, columns=columns)
+    bold = lambda r: ['font-weight: bold' if v == r.max() else '' for v in r]
+    st.table(df.style.apply(bold, axis=1).format('{:.1f}'))
+    st.caption(caption)
+ 
+ 
+st.subheader('Reference results')
+st.markdown('**Table 1. 1-second windows**')
+reference_table(
+    ['MLP', '1D-CNN', 'TSOnly', 'GridOnly', 'TwoBranch'],
+    {'HUP060': ([32.9, 45.2, 18.3, 33.3, 39.7], [30.7, 48.4, 18.5, 34.1, 39.8]),
+     'HUP117': ([21.3, 46.1, 12.2, 25.2, 25.5], [21.6, 48.3, 11.3, 25.0, 24.9]),
+     'HUP133': ([17.6, 34.6, 11.8, 18.7, 24.6], [16.4, 31.8, 9.5, 16.9, 22.8]),
+     'Mean':   ([24.0, 41.9, 14.1, 25.7, 29.9], [22.9, 42.8, 13.1, 25.3, 29.1])},
+    'Accuracy (%) for each subject, model, and test set (Run 1 test, Run 2). Bold marks the best model for each '
+    'subject and test set. Chance accuracy for each subject is between 1/77 and 1/36 (1.3-2.8%). The mean rows '
+    'are unweighted means over subjects.')
+ 
+st.markdown('**Table 2. 5-second windows**')
+reference_table(
+    ['MLP', 'CNN', 'Net1D'],
+    {'HUP060': ([36.9, 68.7, 70.2], [29.4, 70.7, 69.2]),
+     'HUP117': ([21.2, 55.7, 65.5], [17.2, 58.3, 65.4]),
+     'HUP133': ([13.7, 58.1, 52.8], [12.7, 50.4, 49.2]),
+     'Mean':   ([23.9, 60.8, 62.8], [19.8, 59.8, 61.3])},
+    'Accuracy (%) for each subject, model, and test set (Run 1 test, Run 2). Bold marks the best model for each '
+    'subject and test set. Chance accuracy for each subject is between 1.3% and 2.8%. The mean rows are '
+    'unweighted means over subjects.')
+st.divider()
+
 device = ip.get_device()
 cfg, cfg_source = ip.pipeline_config(PRETRAINED_PATH)
 pretrained_ok = PRETRAINED_PATH.exists()
